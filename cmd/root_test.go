@@ -18,7 +18,7 @@ func TestRootCmd(t *testing.T) {
 		require.NoError(t, execute(root, []string{"--help"}))
 
 		output := stdout.String() + stderr.String()
-		assert.Contains(t, output, "Run a command when a GitHub notification matches a rule.")
+		assert.Contains(t, output, "Run a command on GitHub notifications that match a rule.")
 	})
 
 	t.Run("command path", func(t *testing.T) {

@@ -13,7 +13,7 @@ func RootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "on <command>",
 		Short: "Run commands on GitHub notifications",
-		Long:  "Run a command when a GitHub notification matches a rule.",
+		Long:  "Run a command on GitHub notifications that match a rule.",
 		// Show "gh on" instead of just "on" in help and usage output.
 		Annotations: map[string]string{
 			cobra.CommandDisplayNameAnnotation: "gh on",
