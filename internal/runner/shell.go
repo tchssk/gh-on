@@ -16,21 +16,20 @@ import (
 // killDelay is how long a timed-out command has to exit after SIGTERM before it is killed.
 const killDelay = 10 * time.Second
 
-// Shell runs a rule's command with sh -c, passing the URLs as positional parameters.
+// Shell runs a rule's command with sh -c, passing the URL as $1.
 type Shell struct {
 	Stdout io.Writer
 	Stderr io.Writer
 }
 
-func (s *Shell) Launch(ctx context.Context, r *config.Rule, urls []string) error {
+func (s *Shell) Launch(ctx context.Context, r *config.Rule, url string) error {
 	if r.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, r.Timeout)
 		defer cancel()
 	}
 
-	args := append([]string{"-c", r.Command, "gh-on"}, urls...)
-	cmd := exec.CommandContext(ctx, "/bin/sh", args...)
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", r.Command, "gh-on", url)
 	cmd.Stdout = s.Stdout
 	cmd.Stderr = s.Stderr
 	cmd.Dir = r.Dir

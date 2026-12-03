@@ -47,11 +47,11 @@ type Rule struct {
 	// Key identifies a handled target: url (default) or url+head.
 	Key RuleKey `yaml:"key"`
 
-	// Command is run with sh -c. The target URLs are passed as positional parameters ($@).
+	// Command is run with sh -c once for each target. The target URL is passed as $1.
 	Command string `yaml:"command"`
 	// Dir is the working directory of the command. Defaults to the home directory.
 	Dir string `yaml:"dir"`
-	// Timeout stops the command when it runs longer, e.g. 30m. Zero means no limit.
+	// Timeout stops a run of the command when it runs longer, e.g. 30m. Zero means no limit.
 	Timeout time.Duration `yaml:"timeout"`
 }
 
