@@ -18,7 +18,7 @@ import (
 
 type nopLauncher struct{ calls int }
 
-func (l *nopLauncher) Launch(context.Context, *config.Rule, []string) error {
+func (l *nopLauncher) Launch(context.Context, *config.Rule, string) error {
 	l.calls++
 	return nil
 }

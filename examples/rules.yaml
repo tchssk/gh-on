@@ -1,7 +1,8 @@
 # gh-on rules. Copy to ~/.config/gh/gh-on/rules.yaml.
 #
-# When a notification matches a rule, gh-on runs the rule's query and passes
-# the targets that have not been handled yet to the command as "$@".
+# When a notification matches a rule, gh-on runs the rule's query and runs
+# the command once for each target that has not been handled yet, with the
+# target URL as "$1".
 #
 # The command may read pull requests and issues written by other people.
 # Restrict rules to owners or repositories you trust.
@@ -14,20 +15,13 @@ rules:
     query: is:pr is:open user-review-requested:@me org:my-org
     # Run again when the head changes.
     key: url+head
-    # gh-on records the targets as handled only when the command exits 0.
+    # gh-on records the target as handled only when the command exits 0.
     # claude -p exits 0 even when the review fails, so check the result and
-    # exit 1 on failure. All the targets are passed again on the next
-    # notification, so skip the ones already reviewed.
+    # exit 1 on failure.
     command: |
-      reviewed=~/.local/state/reviewed.txt
-      for url in "$@"; do
-        head=$(gh pr view "$url" --json headRefOid -q .headRefOid) || exit 1
-        grep -qxF "$url@$head" "$reviewed" 2>/dev/null && continue
-        claude -p --permission-mode plan "Review $url. Print REVIEWED on the last line when the review is complete." |
-          tail -n 1 | grep -qx REVIEWED || exit 1
-        echo "$url@$head" >> "$reviewed"
-      done
-    # Stop the command if it runs longer than this.
+      claude -p --permission-mode plan "Review $1. Print REVIEWED on the last line when the review is complete." |
+        tail -n 1 | grep -qx REVIEWED
+    # Stop each run if it runs longer than this.
     timeout: 1h
 
   # Plan issues assigned to you.
@@ -36,4 +30,4 @@ rules:
     reason: [assign]
     owner: [my-org]
     query: is:issue is:open assignee:@me org:my-org
-    command: claude -p --permission-mode plan "Plan the work for these issues $*"
+    command: claude -p --permission-mode plan "Plan the work for $1"

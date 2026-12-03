@@ -24,7 +24,7 @@ gh on run
 
 To run it every minute, use launchd or cron. See [examples](examples).
 
-When a command exits 0, gh-on records its targets as handled and does not run them again. When it fails, all of its targets are passed again on the next matching notification. Make the command exit non-zero on failure, and skip the targets it has already handled.
+gh-on runs the command once for each target that has not been handled yet, one at a time, with the target URL as `$1`. When the command exits 0, gh-on records the target as handled and does not run it again. When it fails, the target is passed again on the next matching notification, so make the command exit non-zero on failure. `timeout` applies to each run.
 
 The records are kept per rule name, so renaming a rule runs its targets again.
 

@@ -76,16 +76,20 @@ func (f *fakeGitHub) notify(hour int) {
 }
 
 type fakeLauncher struct {
-	calls [][]string
+	calls []string
 	err   error
-	check func()
+	fail  map[string]error // per URL, overrides err
+	check func(url string)
 }
 
-func (l *fakeLauncher) Launch(_ context.Context, r *config.Rule, urls []string) error {
+func (l *fakeLauncher) Launch(_ context.Context, r *config.Rule, url string) error {
 	if l.check != nil {
-		l.check()
+		l.check(url)
 	}
-	l.calls = append(l.calls, urls)
+	l.calls = append(l.calls, url)
+	if err, ok := l.fail[url]; ok {
+		return err
+	}
 	return l.err
 }
 
@@ -99,7 +103,7 @@ rules:
     owner: [o]
     query: "` + query + `"
     key: url+head
-    command: echo "$@"
+    command: echo "$1"
 `))
 	require.NoError(t, err)
 	gh := &fakeGitHub{issues: []github.Issue{pull("o/a", 1)}, heads: map[string]string{"o/a#1": "sha1"}}
@@ -132,7 +136,7 @@ func TestRunner(t *testing.T) {
 
 		require.NoError(t, rn.Run(ctx))
 
-		assert.Equal(t, [][]string{{"https://github.com/o/a/pull/1"}}, l.calls)
+		assert.Equal(t, []string{"https://github.com/o/a/pull/1"}, l.calls)
 		s := saved(t, rn)
 		assert.Equal(t, `"e10"`, s.ETag)
 		assert.True(t, s.Since.Equal(at(10)))
@@ -153,7 +157,7 @@ func TestRunner(t *testing.T) {
 
 	t.Run("saves state before running", func(t *testing.T) {
 		rn, _, l := newRunner(t)
-		l.check = func() {
+		l.check = func(string) {
 			s := saved(t, rn)
 			assert.Equal(t, `"e10"`, s.ETag)
 			assert.False(t, s.Rules["pr"].Pending)
@@ -206,7 +210,7 @@ func TestRunner(t *testing.T) {
 
 		require.NoError(t, rn.Run(ctx))
 
-		assert.Equal(t, [][]string{{"https://github.com/o/a/pull/1"}}, l.calls)
+		assert.Equal(t, []string{"https://github.com/o/a/pull/1"}, l.calls)
 	})
 
 	t.Run("no targets", func(t *testing.T) {
@@ -233,6 +237,59 @@ func TestRunner(t *testing.T) {
 		gh.notify(11)
 		require.NoError(t, rn.Run(ctx))
 		assert.Len(t, l.calls, 2)
+	})
+
+	t.Run("runs each target and records successes", func(t *testing.T) {
+		rn, gh, l := newRunner(t)
+		gh.issues = []github.Issue{pull("o/a", 1), pull("o/a", 2), pull("o/a", 3)}
+		gh.heads["o/a#2"] = "sha2"
+		gh.heads["o/a#3"] = "sha3"
+		l.fail = map[string]error{"https://github.com/o/a/pull/2": errors.New("exit status 1")}
+
+		err := rn.Run(ctx)
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "https://github.com/o/a/pull/2: exit status 1")
+		assert.Equal(t, []string{
+			"https://github.com/o/a/pull/1",
+			"https://github.com/o/a/pull/2",
+			"https://github.com/o/a/pull/3",
+		}, l.calls)
+		assert.ElementsMatch(t, []string{
+			"https://github.com/o/a/pull/1@sha1",
+			"https://github.com/o/a/pull/3@sha3",
+		}, keys(saved(t, rn).Rules["pr"].Done))
+
+		// Only the failed target is passed again on the next notification.
+		l.fail = nil
+		gh.notify(11)
+		require.NoError(t, rn.Run(ctx))
+		assert.Equal(t, "https://github.com/o/a/pull/2", l.calls[len(l.calls)-1])
+		assert.Len(t, l.calls, 4)
+	})
+
+	t.Run("records a success before running the next target", func(t *testing.T) {
+		rn, gh, l := newRunner(t)
+		gh.issues = append(gh.issues, pull("o/a", 2))
+		l.check = func(url string) {
+			if url == "https://github.com/o/a/pull/2" {
+				assert.Contains(t, saved(t, rn).Rules["pr"].Done, "https://github.com/o/a/pull/1@sha1")
+			}
+		}
+
+		require.NoError(t, rn.Run(ctx))
+	})
+
+	t.Run("stops when cancelled", func(t *testing.T) {
+		rn, gh, l := newRunner(t)
+		gh.issues = append(gh.issues, pull("o/a", 2))
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		l.check = func(string) { cancel() }
+
+		require.ErrorIs(t, rn.Run(ctx), context.Canceled)
+
+		assert.Equal(t, []string{"https://github.com/o/a/pull/1"}, l.calls)
 	})
 
 	t.Run("search error", func(t *testing.T) {
@@ -263,14 +320,17 @@ func TestRunner(t *testing.T) {
 	})
 
 	t.Run("dry run", func(t *testing.T) {
-		rn, _, l := newRunner(t)
+		rn, gh, l := newRunner(t)
+		gh.issues = append(gh.issues, pull("o/a", 2))
 		rn.DryRun = true
 
 		require.NoError(t, rn.Run(ctx))
 
 		assert.Empty(t, l.calls)
 		assert.NoFileExists(t, rn.StatePath)
-		assert.Contains(t, rn.Log.(*bytes.Buffer).String(), `pr: would run: echo "$@" -- https://github.com/o/a/pull/1`)
+		log := rn.Log.(*bytes.Buffer).String()
+		assert.Contains(t, log, `pr: would run: echo "$1" -- https://github.com/o/a/pull/1`)
+		assert.Contains(t, log, `pr: would run: echo "$1" -- https://github.com/o/a/pull/2`)
 	})
 
 	t.Run("drops removed rules", func(t *testing.T) {
@@ -284,21 +344,21 @@ func TestRunner(t *testing.T) {
 }
 
 func TestShell(t *testing.T) {
-	t.Run("passes urls as positional parameters", func(t *testing.T) {
+	t.Run("passes the url as $1", func(t *testing.T) {
 		var out bytes.Buffer
 		s := &Shell{Stdout: &out, Stderr: &out}
-		r := &config.Rule{Command: `printf '%s|' "$#" "$@"`, Dir: t.TempDir()}
+		r := &config.Rule{Command: `printf '%s|' "$#" "$1"`, Dir: t.TempDir()}
 
-		require.NoError(t, s.Launch(context.Background(), r, []string{"u 1", "u2"}))
+		require.NoError(t, s.Launch(context.Background(), r, "u 1"))
 
-		assert.Equal(t, "2|u 1|u2|", out.String())
+		assert.Equal(t, "1|u 1|", out.String())
 	})
 
 	t.Run("exit status", func(t *testing.T) {
 		s := &Shell{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
 		r := &config.Rule{Command: "exit 3", Dir: t.TempDir()}
 
-		assert.Error(t, s.Launch(context.Background(), r, nil))
+		assert.Error(t, s.Launch(context.Background(), r, "u"))
 	})
 
 	t.Run("timeout stops the command and its children", func(t *testing.T) {
@@ -307,7 +367,7 @@ func TestShell(t *testing.T) {
 		r := &config.Rule{Command: "sleep 30; echo done", Dir: t.TempDir(), Timeout: 100 * time.Millisecond}
 		start := time.Now()
 
-		err := s.Launch(context.Background(), r, nil)
+		err := s.Launch(context.Background(), r, "u")
 
 		assert.EqualError(t, err, "timed out after 100ms")
 		assert.Less(t, time.Since(start), 5*time.Second)

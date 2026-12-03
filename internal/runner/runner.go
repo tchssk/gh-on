@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/tchssk/gh-on/internal/config"
@@ -14,9 +13,9 @@ import (
 	"github.com/tchssk/gh-on/internal/state"
 )
 
-// Launcher runs a rule's command with the target URLs.
+// Launcher runs a rule's command for one target URL.
 type Launcher interface {
-	Launch(ctx context.Context, r *config.Rule, urls []string) error
+	Launch(ctx context.Context, r *config.Rule, url string) error
 }
 
 type Runner struct {
@@ -107,6 +106,7 @@ func (rn *Runner) markPending(ns []github.Notification) {
 	}
 }
 
+// process runs the command for each target in turn and records each success at once.
 func (rn *Runner) process(ctx context.Context, r *config.Rule) error {
 	rs := rn.State.Rule(r.Name)
 	targets, err := rn.findTargets(r)
@@ -114,33 +114,34 @@ func (rn *Runner) process(ctx context.Context, r *config.Rule) error {
 		return err // stay pending
 	}
 	rs.Pending = false
-	if len(targets) == 0 {
-		return rn.save()
-	}
-
-	urls := make([]string, len(targets))
-	for i, t := range targets {
-		urls[i] = t.url
-	}
 	// Clear Pending before running so a failing command is not retried every minute.
-	// The targets are picked up again on the next matching notification.
+	// Failed targets are picked up again on the next matching notification.
 	if err := rn.save(); err != nil {
 		return err
 	}
-	if rn.DryRun {
-		rn.logf("%s: would run: %s -- %s", r.Name, r.Command, strings.Join(urls, " "))
-		return nil
-	}
-	rn.logf("%s: running for %s", r.Name, strings.Join(urls, " "))
-	if err := rn.Launcher.Launch(ctx, r, urls); err != nil {
-		return err
-	}
-	now := rn.Now()
+
+	var errs []error
 	for _, t := range targets {
-		rs.Done[t.key] = now
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		if rn.DryRun {
+			rn.logf("%s: would run: %s -- %s", r.Name, r.Command, t.url)
+			continue
+		}
+		rn.logf("%s: running for %s", r.Name, t.url)
+		if err := rn.Launcher.Launch(ctx, r, t.url); err != nil {
+			rn.logf("%s: failed %s: %v", r.Name, t.url, err)
+			errs = append(errs, fmt.Errorf("%s: %w", t.url, err))
+			continue
+		}
+		rs.Done[t.key] = rn.Now()
+		rn.logf("%s: done %s", r.Name, t.url)
+		if err := rn.save(); err != nil {
+			return errors.Join(append(errs, err)...)
+		}
 	}
-	rn.logf("%s: done", r.Name)
-	return rn.save()
+	return errors.Join(errs...)
 }
 
 // findTargets returns the search results that are not done yet.
