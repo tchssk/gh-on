@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/spf13/cobra"
 )
@@ -31,9 +33,9 @@ func RootCmd() *cobra.Command {
 	return root
 }
 
-func execute(root *cobra.Command, args []string) error {
+func execute(ctx context.Context, root *cobra.Command, args []string) error {
 	root.SetArgs(args)
-	err := root.ExecuteContext(context.Background())
+	err := root.ExecuteContext(ctx)
 	if err != nil {
 		fmt.Fprintln(root.ErrOrStderr(), err)
 	}
@@ -41,8 +43,12 @@ func execute(root *cobra.Command, args []string) error {
 }
 
 // Execute runs the root command with the process arguments and exits non-zero on failure.
+// SIGINT and SIGTERM cancel the run, which also stops a running command.
 func Execute() {
-	if err := execute(RootCmd(), os.Args[1:]); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := execute(ctx, RootCmd(), os.Args[1:])
+	stop()
+	if err != nil {
 		os.Exit(1)
 	}
 }

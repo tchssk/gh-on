@@ -372,6 +372,19 @@ func TestShell(t *testing.T) {
 		assert.EqualError(t, err, "timed out after 100ms")
 		assert.Less(t, time.Since(start), 5*time.Second)
 	})
+
+	t.Run("cancel stops the command and its children", func(t *testing.T) {
+		s := &Shell{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
+		r := &config.Rule{Command: "sleep 30; echo done", Dir: t.TempDir()}
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(100*time.Millisecond, cancel)
+		start := time.Now()
+
+		err := s.Launch(ctx, r, "u")
+
+		assert.Error(t, err)
+		assert.Less(t, time.Since(start), 5*time.Second)
+	})
 }
 
 func keys(m map[string]time.Time) []string {
