@@ -48,14 +48,18 @@ type Client struct {
 	rest *api.RESTClient
 }
 
+// requestTimeout limits each API request, so that a stalled connection does not hold the run lock.
+const requestTimeout = 30 * time.Second
+
 // NewClient returns a client authenticated as the gh user.
 func NewClient() (*Client, error) {
+	opts := api.ClientOptions{Timeout: requestTimeout}
 	// RESTClient treats 304 as an error, so notifications use the plain HTTP client.
-	h, err := api.DefaultHTTPClient()
+	h, err := api.NewHTTPClient(opts)
 	if err != nil {
 		return nil, err
 	}
-	r, err := api.DefaultRESTClient()
+	r, err := api.NewRESTClient(opts)
 	if err != nil {
 		return nil, err
 	}
