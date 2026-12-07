@@ -50,7 +50,7 @@ type fakeGitHub struct {
 
 func (f *fakeGitHub) client() *github.MockClient {
 	return &github.MockClient{
-		NotificationsFn: func(etag string) ([]github.Notification, string, bool, error) {
+		NotificationsFn: func(etag string, _ time.Time) ([]github.Notification, string, bool, error) {
 			if etag != "" && etag == f.etag {
 				return nil, etag, true, nil
 			}

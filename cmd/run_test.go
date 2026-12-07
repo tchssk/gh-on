@@ -44,7 +44,7 @@ rules:
 func TestRunCmd(t *testing.T) {
 	ctx := context.Background()
 	client := &github.MockClient{
-		NotificationsFn: func(string) ([]github.Notification, string, bool, error) {
+		NotificationsFn: func(string, time.Time) ([]github.Notification, string, bool, error) {
 			var n github.Notification
 			n.Repository.FullName = "o/r"
 			n.UpdatedAt = time.Now()

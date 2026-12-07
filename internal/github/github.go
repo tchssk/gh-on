@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +47,7 @@ func (i Issue) Repo() string {
 type Client struct {
 	http *http.Client
 	rest *api.RESTClient
+	base string // the REST API root for notifications, ending in /
 }
 
 // requestTimeout limits each API request, so that a stalled connection does not hold the run lock.
@@ -63,16 +65,53 @@ func NewClient() (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{http: h, rest: r}, nil
+	return &Client{http: h, rest: r, base: "https://api.github.com/"}, nil
 }
 
-// all=true includes notifications already read (e.g. by opening the email).
-// participating=true excludes repositories that are only watched.
-const notificationsURL = "https://api.github.com/notifications?all=true&participating=true&per_page=50"
+const (
+	notificationsPerPage  = 50
+	notificationsMaxPages = 10
+)
 
-// Notifications fetches notifications with If-None-Match. A 304 does not count against the rate limit.
-func (c *Client) Notifications(etag string) ([]Notification, string, bool, error) {
-	req, err := http.NewRequest(http.MethodGet, notificationsURL, nil)
+// Notifications fetches the notifications updated after since, reading every page up to 500.
+// The first page is sent with If-None-Match; a 304 does not count against the rate limit.
+func (c *Client) Notifications(etag string, since time.Time) ([]Notification, string, bool, error) {
+	q := url.Values{
+		"all":           {"true"}, // include notifications already read (e.g. by opening the email)
+		"participating": {"true"}, // exclude repositories that are only watched
+		"per_page":      {strconv.Itoa(notificationsPerPage)},
+	}
+	if !since.IsZero() {
+		q.Set("since", since.UTC().Format(time.RFC3339))
+	}
+	var all []Notification
+	var newETag string
+	for page := 1; page <= notificationsMaxPages; page++ {
+		q.Set("page", strconv.Itoa(page))
+		var ifNoneMatch string
+		if page == 1 {
+			ifNoneMatch = etag
+		}
+		ns, respETag, notModified, err := c.notificationsPage(c.base+"notifications?"+q.Encode(), ifNoneMatch)
+		if err != nil {
+			return nil, "", false, err
+		}
+		if notModified {
+			return nil, etag, true, nil
+		}
+		if page == 1 {
+			newETag = respETag
+		}
+		all = append(all, ns...)
+		if len(ns) < notificationsPerPage {
+			break
+		}
+	}
+	return all, newETag, false, nil
+}
+
+func (c *Client) notificationsPage(u, etag string) ([]Notification, string, bool, error) {
+	req, err := http.NewRequest(http.MethodGet, u, nil)
 	if err != nil {
 		return nil, "", false, err
 	}
@@ -86,7 +125,7 @@ func (c *Client) Notifications(etag string) ([]Notification, string, bool, error
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusNotModified:
-		return nil, etag, true, nil
+		return nil, "", true, nil
 	case http.StatusOK:
 	default:
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))

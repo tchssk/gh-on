@@ -61,7 +61,7 @@ func (rn *Runner) Run(ctx context.Context) error {
 			st.Rule(r.Name).Pending = true
 		}
 	} else {
-		ns, etag, notModified, err := rn.Client.Notifications(st.ETag)
+		ns, etag, notModified, err := rn.Client.Notifications(st.ETag, st.Since)
 		if err != nil {
 			return err
 		}
